@@ -207,6 +207,7 @@ public class NewTeleOp extends LinearOpMode {
             telemetry.addData("Nectar Shooter Target", nectar_targetTicks);
             telemetry.addData("Nectar Shooter Current", nectar_currentTicks);
             telemetry.addData("Nectar Shooter Error", Math.abs(nectar_targetTicks - nectar_currentTicks));
+            telemetry.addData("Transfer ON / OFF", isTransferOn ? "ON" : "OFF");
         }
     }
 }
