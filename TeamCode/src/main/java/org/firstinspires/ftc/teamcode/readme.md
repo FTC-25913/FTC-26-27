@@ -28,5 +28,5 @@ controller 2 will purely be based on the features of the bot such as intake and 
 
 ### Controller 2
     A - Intake
-    X - Noodles on
+    X - Transfer on
     Y - Canons on
