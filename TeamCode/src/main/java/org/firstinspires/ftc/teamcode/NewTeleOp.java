@@ -14,6 +14,14 @@ public class NewTeleOp extends LinearOpMode {
     private PIDController pid_pollen;
     private PIDController pid_nectar;
 
+    // Transfer
+
+    private DcMotorEx transfer;
+
+    private static final double transfer_speed = 2000;
+    private boolean previousXState = false;
+    private boolean isTransferOn = false;
+
     // Chassis Motors
 
     private DcMotor leftFront = null;
@@ -93,6 +101,15 @@ public class NewTeleOp extends LinearOpMode {
         intake.setDirection(DcMotor.Direction.FORWARD);
         intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
+        // Transfer
+
+        transfer = hardwareMap.get(DcMotorEx.class, "intake");
+
+        transfer.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        transfer.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        transfer.setDirection(DcMotor.Direction.FORWARD);
+        transfer.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+
         waitForStart();
         pid_pollen.reset();
         pid_nectar.reset();
@@ -148,7 +165,7 @@ public class NewTeleOp extends LinearOpMode {
             // Intake
             // =============================================================================
             
-            boolean currentAState = gamepad1.a;
+            boolean currentAState = gamepad2.a;
 
             if (currentAState && !previousAState) {
                 isIntakeOn = !isIntakeOn;
@@ -160,6 +177,23 @@ public class NewTeleOp extends LinearOpMode {
                 intake.setVelocity(Intake_Speed);
             } else {
                 intake.setVelocity(0);
+            }
+            // =============================================================================
+            // Transfer
+            // =============================================================================
+
+            boolean currentXState = gamepad2.x;
+
+            if (currentXState && !previousXState) {
+                isTransferOn = !isTransferOn;
+            }
+
+            previousXState = currentXState;
+
+            if (isTransferOn) {
+                transfer.setVelocity(transfer_speed);
+            } else {
+                transfer.setVelocity(0);
             }
 
             // =============================================================================
