@@ -21,12 +21,11 @@ public class NewTeleOp extends LinearOpMode {
     private DcMotor leftRear = null;
     private DcMotor rightRear = null;
 
-    // Pollen Shooter
+    // Canons
 
     private DcMotorEx pollen_shooter;
-
-    // Nectar Shooter
-
+    private boolean previousYState = false;
+    private boolean areCanonsOn = false;
     private DcMotorEx nectar_shooter;
 
     // Intake
@@ -101,21 +100,29 @@ public class NewTeleOp extends LinearOpMode {
         while (opModeIsActive()) {
 
             // =============================================================================
-            // Pollen Shooter
+            // Canons
             // =============================================================================
 
+            boolean currentYState = gamepad2.y;
             double pollen_currentTicks = pollen_shooter.getCurrentPosition();
             double pollen_power = pid_pollen.update(pollen_targetTicks, pollen_currentTicks);
-
-            pollen_shooter.setPower(pollen_power);
-
-            // =============================================================================
-            // Nectar Shooter
-            // =============================================================================
-
             double nectar_currentTicks = nectar_shooter.getCurrentPosition();
             double nectar_power = pid_nectar.update(nectar_targetTicks, nectar_currentTicks);
-            nectar_shooter.setPower(nectar_power);
+
+            if (currentYState && !previousYState) {
+                areCanonsOn = !areCanonsOn;
+            }
+
+            previousYState = currentYState;
+
+            if (areCanonsOn) {
+                pollen_shooter.setVelocity(pollen_power);
+                nectar_shooter.setVelocity(nectar_power);
+            } else {
+                pollen_shooter.setVelocity(0);
+                nectar_shooter.setVelocity(0);
+            }
+
 
             // =============================================================================
             // Chassis
