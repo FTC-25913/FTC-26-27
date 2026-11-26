@@ -106,6 +106,7 @@ public class NewTeleOp extends LinearOpMode {
 
             double pollen_currentTicks = pollen_shooter.getCurrentPosition();
             double pollen_power = pid_pollen.update(pollen_targetTicks, pollen_currentTicks);
+
             pollen_shooter.setPower(pollen_power);
 
             // =============================================================================
