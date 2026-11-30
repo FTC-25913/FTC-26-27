@@ -4,83 +4,48 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
-@TeleOp(name="New BioBuzz TeleOp", group="Linear Opmode")
+@TeleOp(name = "New BioBuzz TeleOp", group = "Linear Opmode")
 public class NewTeleOp extends LinearOpMode {
 
-    // PID Stuff
+    // =============================================================================
+    // Tuning constants (all velocities are in encoder ticks per second)
+    // =============================================================================
+    // ticks/sec = RPM * 28 * gearReduction / 60  (28 ticks/rev at the motor shaft)
+    // Keep targets BELOW your motor's max ticks/sec or setVelocity() just saturates.
+    // Example: a 6000 RPM motor maxes out near 2800 ticks/sec.
 
-    private PIDController pid_pollen;
-    private PIDController pid_nectar;
+    private static final double POLLEN_TARGET_VELOCITY = 1800;
+    private static final double NECTAR_TARGET_VELOCITY = 2200;
+    private static final double VELOCITY_TOLERANCE = 50;   // "at speed" window
 
-    // Transfer
+    private static final double INTAKE_SPEED = 2000;
+    private static final double TRANSFER_SPEED = 2000;
 
-    private DcMotorEx transfer;
+    // Chassis
+    private DcMotor leftFront, rightFront, leftRear, rightRear;
 
-    private static final double transfer_speed = 2000;
-    private boolean previousXState = false;
-    private boolean isTransferOn = false;
+    // Mechanisms
+    private DcMotorEx pollenShooter, nectarShooter, intake, transfer;
 
-    // Chassis Motors
-
-    private DcMotor leftFront = null;
-    private DcMotor rightFront = null;
-    private DcMotor leftRear = null;
-    private DcMotor rightRear = null;
-
-    // Canons
-
-    private DcMotorEx pollen_shooter;
+    // Toggle state
     private boolean previousYState = false;
     private boolean areCanonsOn = false;
-    private DcMotorEx nectar_shooter;
 
-    // Intake
-
-    private DcMotorEx intake;
-
-    private static final double Intake_Speed = 2000;
     private boolean previousAState = false;
     private boolean isIntakeOn = false;
+
+    private boolean previousXState = false;
+    private boolean isTransferOn = false;
 
     @Override
     public void runOpMode() {
 
-        // PID Stuff
-
-        pid_pollen = new PIDController(0.002, 0.0, 0.0001);
-        pid_nectar = new PIDController(0.002, 0.0, 0.001);
-
-        double pollen_targetTicks = 3000;
-        double nectar_targetTicks = 4000;
-
-        // Important Formula for converting ticks into RPM: RPM = (ticks * 60) / (28 * Gear Reduction)
-
-        // Pollen Shooter
-
-        pollen_shooter = hardwareMap.get(DcMotorEx.class, "pollen_shooter");
-
-        pollen_shooter.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        pollen_shooter.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        pollen_shooter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        pollen_shooter.setDirection(DcMotor.Direction.FORWARD);
-
-        // Nectar Shooter
-
-        nectar_shooter = hardwareMap.get(DcMotorEx.class, "nectar_shooter");
-
-        nectar_shooter.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        nectar_shooter.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        nectar_shooter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        pollen_shooter.setDirection(DcMotor.Direction.FORWARD);
-
-        // Chassis Motors
-
-        leftFront  = hardwareMap.get(DcMotor.class, "leftFront");
+        // ---------------- Chassis ----------------
+        leftFront = hardwareMap.get(DcMotor.class, "leftFront");
         rightFront = hardwareMap.get(DcMotor.class, "rightFront");
-        leftRear   = hardwareMap.get(DcMotor.class, "leftRear");
-        rightRear  = hardwareMap.get(DcMotor.class, "rightRear");
+        leftRear = hardwareMap.get(DcMotor.class, "leftRear");
+        rightRear = hardwareMap.get(DcMotor.class, "rightRear");
 
         leftFront.setDirection(DcMotor.Direction.REVERSE);
         leftRear.setDirection(DcMotor.Direction.REVERSE);
@@ -92,122 +57,131 @@ public class NewTeleOp extends LinearOpMode {
         leftRear.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         rightRear.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
-        // Intake
+        // ---------------- Shooters ----------------
+        pollenShooter = hardwareMap.get(DcMotorEx.class, "pollen_shooter");
+        nectarShooter = hardwareMap.get(DcMotorEx.class, "nectar_shooter");
 
+        // If a shooter spins the wrong way, flip its direction here.
+        pollenShooter.setDirection(DcMotor.Direction.FORWARD);
+        nectarShooter.setDirection(DcMotor.Direction.FORWARD);
+
+        // Shooters coast when off so they spin down gently.
+        pollenShooter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        nectarShooter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+
+        // ---------------- Intake ----------------
         intake = hardwareMap.get(DcMotorEx.class, "intake");
-
-        intake.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        intake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         intake.setDirection(DcMotor.Direction.FORWARD);
         intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
-        // Transfer
-
-        transfer = hardwareMap.get(DcMotorEx.class, "intake");
-
-        transfer.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        transfer.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        // ---------------- Transfer ----------------
+        // Must match the name in your robot config. Previously this was "intake".
+        transfer = hardwareMap.get(DcMotorEx.class, "transfer");
         transfer.setDirection(DcMotor.Direction.FORWARD);
         transfer.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
+        // Reset encoders once, then use RUN_USING_ENCODER so setVelocity()
+        // uses the motor controller's built-in velocity PID.
+        DcMotorEx[] velocityMotors = {pollenShooter, nectarShooter, intake, transfer};
+        for (DcMotorEx m : velocityMotors) {
+            m.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+            m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        }
+
+        telemetry.addLine("Ready");
+        telemetry.update();
+
         waitForStart();
-        pid_pollen.reset();
-        pid_nectar.reset();
 
         while (opModeIsActive()) {
 
-            // =============================================================================
-            // Canons
-            // =============================================================================
-
+            // =========================================================================
+            // Canons (gamepad2.y toggles)
+            // =========================================================================
             boolean currentYState = gamepad2.y;
-            double pollen_currentTicks = pollen_shooter.getCurrentPosition();
-            double pollen_power = pid_pollen.update(pollen_targetTicks, pollen_currentTicks);
-            double nectar_currentTicks = nectar_shooter.getCurrentPosition();
-            double nectar_power = pid_nectar.update(nectar_targetTicks, nectar_currentTicks);
-
             if (currentYState && !previousYState) {
                 areCanonsOn = !areCanonsOn;
             }
-
             previousYState = currentYState;
 
             if (areCanonsOn) {
-                pollen_shooter.setVelocity(pollen_power);
-                nectar_shooter.setVelocity(nectar_power);
+                pollenShooter.setVelocity(POLLEN_TARGET_VELOCITY);
+                nectarShooter.setVelocity(NECTAR_TARGET_VELOCITY);
             } else {
-                pollen_shooter.setVelocity(0);
-                nectar_shooter.setVelocity(0);
+                pollenShooter.setVelocity(0);
+                nectarShooter.setVelocity(0);
             }
 
-
-            // =============================================================================
-            // Chassis
-            // =============================================================================
-
-            double leftFrontPower, rightFrontPower, leftRearPower, rightRearPower;
-
+            // =========================================================================
+            // Chassis (mecanum, normalized)
+            // =========================================================================
             double drive = -gamepad1.left_stick_y;
             double strafe = gamepad1.left_stick_x;
             double turn = gamepad1.right_stick_x;
 
-            leftFrontPower = drive + strafe + turn;
-            rightFrontPower = drive - strafe - turn;
-            leftRearPower = drive - strafe + turn;
-            rightRearPower = drive + strafe - turn;
+            double lf = drive + strafe + turn;
+            double rf = drive - strafe - turn;
+            double lr = drive - strafe + turn;
+            double rr = drive + strafe - turn;
 
-            leftFront.setPower(leftFrontPower);
-            rightFront.setPower(rightFrontPower);
-            leftRear.setPower(leftRearPower);
-            rightRear.setPower(rightRearPower);
+            // Scale all wheels together if any would exceed 1.0 so the
+            // driving direction is preserved.
+            double max = Math.max(1.0,
+                    Math.max(Math.abs(lf),
+                            Math.max(Math.abs(rf),
+                                    Math.max(Math.abs(lr), Math.abs(rr)))));
 
-            // =============================================================================
-            // Intake
-            // =============================================================================
-            
+            leftFront.setPower(lf / max);
+            rightFront.setPower(rf / max);
+            leftRear.setPower(lr / max);
+            rightRear.setPower(rr / max);
+
+            // =========================================================================
+            // Intake (gamepad2.a toggles)
+            // =========================================================================
             boolean currentAState = gamepad2.a;
-
             if (currentAState && !previousAState) {
                 isIntakeOn = !isIntakeOn;
             }
-
             previousAState = currentAState;
 
-            if (isIntakeOn) {
-                intake.setVelocity(Intake_Speed);
-            } else {
-                intake.setVelocity(0);
-            }
-            // =============================================================================
-            // Transfer
-            // =============================================================================
+            intake.setVelocity(isIntakeOn ? INTAKE_SPEED : 0);
 
+            // =========================================================================
+            // Transfer (gamepad2.x toggles)
+            // =========================================================================
             boolean currentXState = gamepad2.x;
-
             if (currentXState && !previousXState) {
                 isTransferOn = !isTransferOn;
             }
-
             previousXState = currentXState;
 
-            if (isTransferOn) {
-                transfer.setVelocity(transfer_speed);
-            } else {
-                transfer.setVelocity(0);
-            }
+            transfer.setVelocity(isTransferOn ? TRANSFER_SPEED : 0);
 
-            // =============================================================================
+            // =========================================================================
             // Telemetry
-            // =============================================================================
+            // =========================================================================
+            double pollenVel = pollenShooter.getVelocity();
+            double nectarVel = nectarShooter.getVelocity();
 
-            telemetry.addData("Intake ON / OFF", isIntakeOn ? "ON" : "OFF");
-            telemetry.addData("Pollen Shooter Target", pollen_targetTicks);
-            telemetry.addData("Pollen Shooter Current", pollen_currentTicks);
-            telemetry.addData("Pollen Shooter Error", Math.abs(pollen_targetTicks - pollen_currentTicks));
-            telemetry.addData("Nectar Shooter Target", nectar_targetTicks);
-            telemetry.addData("Nectar Shooter Current", nectar_currentTicks);
-            telemetry.addData("Nectar Shooter Error", Math.abs(nectar_targetTicks - nectar_currentTicks));
-            telemetry.addData("Transfer ON / OFF", isTransferOn ? "ON" : "OFF");
+            telemetry.addData("Canons", areCanonsOn ? "ON" : "OFF");
+            telemetry.addData("Pollen Target (tps)", POLLEN_TARGET_VELOCITY);
+            telemetry.addData("Pollen Current (tps)", "%.0f", pollenVel);
+            telemetry.addData("Pollen At Speed",
+                    areCanonsOn && Math.abs(POLLEN_TARGET_VELOCITY - pollenVel) < VELOCITY_TOLERANCE);
+            telemetry.addData("Nectar Target (tps)", NECTAR_TARGET_VELOCITY);
+            telemetry.addData("Nectar Current (tps)", "%.0f", nectarVel);
+            telemetry.addData("Nectar At Speed",
+                    areCanonsOn && Math.abs(NECTAR_TARGET_VELOCITY - nectarVel) < VELOCITY_TOLERANCE);
+            telemetry.addData("Intake", isIntakeOn ? "ON" : "OFF");
+            telemetry.addData("Transfer", isTransferOn ? "ON" : "OFF");
+            telemetry.update();
         }
+
+        // Make sure everything stops when the opmode ends.
+        pollenShooter.setVelocity(0);
+        nectarShooter.setVelocity(0);
+        intake.setVelocity(0);
+        transfer.setVelocity(0);
     }
 }
