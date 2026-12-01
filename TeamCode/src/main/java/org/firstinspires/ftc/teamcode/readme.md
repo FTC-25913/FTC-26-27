@@ -5,7 +5,9 @@
 The current code is able to drive the chassis. On top of that, it
 is able to turn on and off the intake using the press of the button
 **X**. The canons are also coded with a PID loop in them such that the shots are consistent
-between balls.
+between balls. Furthermore, there is a transfer coded so that we can get balls from the 
+filter up to the canons. It also serves as a holder so that balls don't fall down
+the tube back down to the filter.
 
 ---
 
