@@ -20,7 +20,7 @@ public class NewTeleOp extends LinearOpMode {
     private static final double VELOCITY_TOLERANCE = 50;   // "at speed" window
 
     private static final double INTAKE_SPEED = 2000;
-    private static final double TRANSFER_SPEED = 2000;
+    private static final double TRANSFER_SPEED = 2795.52;
 
     // Chassis
     private DcMotor leftFront, rightFront, leftRear, rightRear;
