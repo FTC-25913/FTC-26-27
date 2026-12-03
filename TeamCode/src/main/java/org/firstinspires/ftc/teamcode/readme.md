@@ -23,6 +23,18 @@ controller 2 will purely be based on the features of the bot such as intake and 
 **Y = Top Button**
 **Everything else stays the same between PS and Xbox controllers.**
 
+---
+
+## Auto
+
+For the auto, there will be two scenarios either we start with the hive facing
+our way or we start with the hive not facing our way. Firstly, if we start
+if the hive facing our way, the auto will do these steps: It will unload,
+then it will go get the garden, then it will unload again to assure tip, and 
+then it will go park. Secondly, if the hive is not facing our way, when
+we start, then the auto will follow these steps: It will wait until the hive 
+has tipped with a time delay, then it will unload, then it will go park.
+
 ### Controller 1
     Left Joystick - Movement
     Right Joystick - Rotation

@@ -1,3 +1,3 @@
 # To-Do List For Code
 
-- Nothing :)
+- Work on the auto

@@ -11,78 +11,51 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 
 /**
- * RED side auto.
+ * RED side auto: shoot, get garden, shoot again (to tip the hive), park.
  *
- * Start: back against the audience-side wall (the wall the Red Garden sits on),
- * robot facing out into the field, centered between W and X.
+ * Start: back against the wall, facing out into the field.
  *
- * Field frame (set at start, from the robot's starting position):
- *   +x = forward (away from the wall)
- *   +y = left    (toward the red alliance wall and the Red Garden corner)
- *   heading 0 = facing out into the field, +90 deg = facing along the wall toward the garden
- *
- * Sequence: shoot loaded balls -> intake from the Red Garden -> park
+ * Every move is RELATIVE TO THE ROBOT at the moment the move starts:
+ *   move(forward, left, turnDegrees, maxPower)
+ *   forward: + = forward, - = backward   (inches)
+ *   left:    + = left,    - = right      (inches)
+ *   turnDegrees: + = counterclockwise, - = clockwise
  */
 @Autonomous(name = "Auto Starting", group = "Linear Opmode")
 public class AutoStarting extends LinearOpMode {
 
     // =============================================================================
-    // Tuning constants (shooter/intake velocities are in encoder ticks per second)
+    // Tuning constants (velocities are in encoder ticks per second)
     // =============================================================================
     // Same values as NewTeleOp
     private static final double POLLEN_TARGET_VELOCITY = 1800;
     private static final double NECTAR_TARGET_VELOCITY = 2200;
-    private static final double VELOCITY_TOLERANCE = 50;   // "at speed" window
 
     private static final double INTAKE_SPEED = 2000;
     private static final double TRANSFER_SPEED = 2795.52;
 
-    // Shooting
-    private static final double SPINUP_TIMEOUT_SEC = 3.0;     // max wait for shooters to reach speed
-    private static final double SHOOT_FEED_TIME_SEC = 4.0;    // how long to run transfer to empty the robot
-    private static final double SHOOT_HEADING_RAD = Math.toRadians(0); // turn here before shooting (0 = no turn)
+    // Timing (seconds)
+    private static final double TURRET_SPINUP_SEC = 3.0;   // turrets on, wait before feeding
+    private static final double FIRST_SHOT_SEC = 2.0;      // transfer + intake feeding the first shots
+    private static final double SECOND_SHOT_SEC = 3.0;     // transfer feeding the second shots
 
     // Odometry (drive encoders). Change these to match your chassis motors/wheels.
-    private static final double TICKS_PER_REV = 537.7;        // goBILDA 312 RPM; edit for your motors
-    private static final double GEAR_RATIO = 1.0;             // external gearing, if any
-    private static final double WHEEL_DIAMETER_IN = 3.78;     // 96mm mecanum wheels
-    private static final double STRAFE_CORRECTION = 1.1;      // strafing slips, tune this
+    private static final double TICKS_PER_REV = 537.7;     // goBILDA 312 RPM; edit for your motors
+    private static final double GEAR_RATIO = 1.0;          // external gearing, if any
+    private static final double WHEEL_DIAMETER_IN = 3.78;  // 96mm mecanum wheels
+    private static final double STRAFE_CORRECTION = 1.1;   // strafing slips, tune this
 
     private static final double TICKS_PER_INCH =
             (TICKS_PER_REV * GEAR_RATIO) / (Math.PI * WHEEL_DIAMETER_IN);
 
     // Drive-to-point controller
-    private static final double POSITION_KP = 0.06;           // power per inch of error
-    private static final double HEADING_KP = 1.2;             // power per radian of error
+    private static final double POSITION_KP = 0.06;        // power per inch of error
+    private static final double HEADING_KP = 1.2;          // power per radian of error
     private static final double MAX_DRIVE_POWER = 0.6;
-    private static final double INTAKE_DRIVE_POWER = 0.3;     // slow, so the intake can grab the pollen
+    private static final double INTAKE_DRIVE_POWER = 0.4;  // slower, so the intake can grab the pollen
     private static final double POSITION_TOLERANCE_IN = 1.0;
     private static final double HEADING_TOLERANCE_RAD = Math.toRadians(2);
-    private static final double DRIVE_TIMEOUT_SEC = 5.0;      // safety: give up on a move after this long
-
-    // Robot size (measure yours)
-    private static final double ROBOT_LENGTH_IN = 18.0;       // front to back
-    private static final double ROBOT_WIDTH_IN = 18.0;        // side to side
-
-    // =============================================================================
-    // Field positions (inches, in the start-relative frame described above)
-    // =============================================================================
-    // TODO: measure from the robot's start spot ALONG THE WALL to the red alliance wall.
-    private static final double START_DISTANCE_TO_RED_WALL_IN = 60.0;
-
-    private static final double WALL_CLEARANCE_IN = 6.0;      // step off the wall before turning
-    private static final double WALL_GAP_IN = 1.0;            // gap between the robot and the wall while intaking
-    // Center line for driving along the wall: robot starts with its back on the wall,
-    // but when facing along the wall its SIDE is next to the wall instead.
-    private static final double GARDEN_X_IN = (ROBOT_WIDTH_IN - ROBOT_LENGTH_IN) / 2.0 + WALL_GAP_IN;
-    // Stop short of the pollen, then creep forward into them with the intake running.
-    private static final double GARDEN_APPROACH_Y_IN = START_DISTANCE_TO_RED_WALL_IN - 30.0;
-    private static final double GARDEN_END_Y_IN = START_DISTANCE_TO_RED_WALL_IN - (ROBOT_LENGTH_IN / 2.0) - 1.0;
-
-    // TODO: set where you want to park (currently back at the start spot)
-    private static final double PARK_X_IN = 0.0;
-    private static final double PARK_Y_IN = 0.0;
-    private static final double PARK_HEADING_RAD = Math.toRadians(0);
+    private static final double DRIVE_TIMEOUT_SEC = 6.0;   // safety: give up on a move after this long
 
     // Chassis (same names as TeleOp)
     private DcMotor leftFront, rightFront, leftRear, rightRear;
@@ -92,17 +65,28 @@ public class AutoStarting extends LinearOpMode {
 
     private IMU imu;
 
-    // Robot pose on the field.
-    // x = forward (in), y = left (in), heading = counterclockwise (radians)
+    // Robot pose measured by odometry.
+    // x = forward (in), y = left (in), heading = counterclockwise (radians).
+    // Heading is CONTINUOUS (it keeps counting past 180 deg instead of wrapping),
+    // so "turn 180 counterclockwise" always goes counterclockwise.
     private double x = 0;
     private double y = 0;
     private double heading = 0;
+    private double lastYaw = 0;
 
     // Previous encoder readings, used to find how far each wheel moved
     private int lastLeftFront = 0;
     private int lastRightFront = 0;
     private int lastLeftRear = 0;
     private int lastRightRear = 0;
+
+    // Where the robot is SUPPOSED to be after each move. move() adds to these,
+    // so small errors in one move don't pile up into the next one.
+    private double commandedX = 0;
+    private double commandedY = 0;
+    private double commandedHeading = 0;
+
+    private String stepName = "";
 
     @Override
     public void runOpMode() {
@@ -164,87 +148,118 @@ public class AutoStarting extends LinearOpMode {
                 RevHubOrientationOnRobot.LogoFacingDirection.UP,     // match your hub mounting
                 RevHubOrientationOnRobot.UsbFacingDirection.FORWARD)));
         imu.resetYaw();
+        lastYaw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
 
-        telemetry.addLine("Ready - back on the wall, centered between W and X");
+        telemetry.addLine("Ready - back on the wall, facing the field");
         telemetry.update();
 
         waitForStart();
 
         // =========================================================================
-        // Auto sequence
+        // AUTO SEQUENCE
         // =========================================================================
-        shootLoadedBalls();
-        intakeFromGarden();
-        park();
+
+        // ---- 1. Shoot the loaded balls ----
+        stepName = "Shoot 1";
+        turretsOn();
+        waitSeconds(TURRET_SPINUP_SEC);
+        intakeOn();
+        transferOn();
+        waitSeconds(FIRST_SHOT_SEC);
+        stopMechanisms();
+
+        // ---- 2. Drive up 20" while spinning 180 counterclockwise ----
+        stepName = "Forward 20 + spin 180";
+        move(20, 0, 180, MAX_DRIVE_POWER);
+
+        // ---- 3. Drive 27" to the right ----
+        stepName = "Right 27";
+        move(0, -27, 0, MAX_DRIVE_POWER);
+
+        // ---- 4. Intake + turrets on, drive 20" forward into the garden ----
+        stepName = "Garden intake";
+        intakeOn();
+        turretsOn();
+        move(20, 0, 0, INTAKE_DRIVE_POWER);
+
+        // ---- 5. Back 5" and left 5" (diagonal) while spinning another 180 CCW ----
+        stepName = "Diagonal + spin 180";
+        move(-5, 5, 180, MAX_DRIVE_POWER);
+
+        // ---- 6. Right 22", then back 5" ----
+        stepName = "Right 22";
+        move(0, -22, 0, MAX_DRIVE_POWER);
+        stepName = "Back 5";
+        move(-5, 0, 0, MAX_DRIVE_POWER);
+
+        // ---- 7. Shoot again (intake and turrets are already on) ----
+        stepName = "Shoot 2";
+        transferOn();
+        waitSeconds(SECOND_SHOT_SEC);
+        stopMechanisms();
+
+        // ---- 8. Park: left 24", forward 74", left 24" ----
+        stepName = "Park: left 24";
+        move(0, 24, 0, MAX_DRIVE_POWER);
+        stepName = "Park: forward 74";
+        move(74, 0, 0, MAX_DRIVE_POWER);
+        stepName = "Park: left 24";
+        move(0, 24, 0, MAX_DRIVE_POWER);
 
         stopChassis();
         stopMechanisms();
     }
 
     // =============================================================================
-    // Step 1: shoot everything we start with
+    // Move relative to the robot's current (commanded) position and facing.
+    //   forwardIn:   + forward, - backward (inches)
+    //   leftIn:      + left,    - right    (inches)
+    //   turnDegrees: + counterclockwise, - clockwise
+    // The robot drives and turns at the same time.
     // =============================================================================
-    private void shootLoadedBalls() {
-        // Optional turn toward the hive (does nothing if SHOOT_HEADING_RAD is 0)
-        driveTo(0, 0, SHOOT_HEADING_RAD, MAX_DRIVE_POWER);
+    private void move(double forwardIn, double leftIn, double turnDegrees, double maxPower) {
+        // Rotate the robot-relative offset into field coordinates using the
+        // heading the robot has at the START of this move.
+        double cosH = Math.cos(commandedHeading);
+        double sinH = Math.sin(commandedHeading);
 
-        // Spin up shooters and wait until both are at speed (or we time out)
+        commandedX += forwardIn * cosH - leftIn * sinH;
+        commandedY += forwardIn * sinH + leftIn * cosH;
+        commandedHeading += Math.toRadians(turnDegrees);
+
+        driveTo(commandedX, commandedY, commandedHeading, maxPower);
+    }
+
+    // =============================================================================
+    // Mechanism helpers ("turrets" = the pollen and nectar canons from TeleOp)
+    // =============================================================================
+    private void turretsOn() {
         pollenShooter.setVelocity(POLLEN_TARGET_VELOCITY);
         nectarShooter.setVelocity(NECTAR_TARGET_VELOCITY);
+    }
 
-        ElapsedTime timer = new ElapsedTime();
-        while (opModeIsActive() && timer.seconds() < SPINUP_TIMEOUT_SEC) {
-            boolean pollenAtSpeed =
-                    Math.abs(POLLEN_TARGET_VELOCITY - pollenShooter.getVelocity()) < VELOCITY_TOLERANCE;
-            boolean nectarAtSpeed =
-                    Math.abs(NECTAR_TARGET_VELOCITY - nectarShooter.getVelocity()) < VELOCITY_TOLERANCE;
-            if (pollenAtSpeed && nectarAtSpeed) break;
-
-            telemetry.addData("Step", "Spinning up canons");
-            telemetry.addData("Pollen Current (tps)", "%.0f", pollenShooter.getVelocity());
-            telemetry.addData("Nectar Current (tps)", "%.0f", nectarShooter.getVelocity());
-            telemetry.update();
-        }
-
-        // Feed balls into the shooters
+    private void intakeOn() {
         intake.setVelocity(INTAKE_SPEED);
+    }
+
+    private void transferOn() {
         transfer.setVelocity(TRANSFER_SPEED);
+    }
 
-        timer.reset();
-        while (opModeIsActive() && timer.seconds() < SHOOT_FEED_TIME_SEC) {
-            telemetry.addData("Step", "Shooting");
-            telemetry.addData("Pollen Current (tps)", "%.0f", pollenShooter.getVelocity());
-            telemetry.addData("Nectar Current (tps)", "%.0f", nectarShooter.getVelocity());
+    private void stopMechanisms() {
+        pollenShooter.setVelocity(0);
+        nectarShooter.setVelocity(0);
+        intake.setVelocity(0);
+        transfer.setVelocity(0);
+    }
+
+    private void waitSeconds(double seconds) {
+        ElapsedTime timer = new ElapsedTime();
+        while (opModeIsActive() && timer.seconds() < seconds) {
+            telemetry.addData("Step", stepName);
+            telemetry.addData("Waiting", "%.1f / %.1f s", timer.seconds(), seconds);
             telemetry.update();
         }
-
-        stopMechanisms();
-    }
-
-    // =============================================================================
-    // Step 2: drive along the wall into the Red Garden with the intake running
-    // =============================================================================
-    private void intakeFromGarden() {
-        // Step off the wall so we can turn without scraping it
-        driveTo(WALL_CLEARANCE_IN, 0, 0, MAX_DRIVE_POWER);
-
-        // Move toward the garden corner and turn to face along the wall
-        driveTo(GARDEN_X_IN, GARDEN_APPROACH_Y_IN, Math.toRadians(90), MAX_DRIVE_POWER);
-
-        // Creep forward into the pollen with the intake on
-        intake.setVelocity(INTAKE_SPEED);
-        driveTo(GARDEN_X_IN, GARDEN_END_Y_IN, Math.toRadians(90), INTAKE_DRIVE_POWER);
-
-        // Give the intake a moment to finish pulling the last one in
-        sleep(500);
-        intake.setVelocity(0);
-    }
-
-    // =============================================================================
-    // Step 3: park
-    // =============================================================================
-    private void park() {
-        driveTo(PARK_X_IN, PARK_Y_IN, PARK_HEADING_RAD, MAX_DRIVE_POWER);
     }
 
     // =============================================================================
@@ -273,8 +288,12 @@ public class AutoStarting extends LinearOpMode {
         double deltaLeft = (-deltaLeftFront + deltaRightFront + deltaLeftRear - deltaRightRear)
                 / 4.0 / TICKS_PER_INCH * STRAFE_CORRECTION;
 
-        // Heading comes straight from the IMU (more accurate than wheels)
-        heading = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
+        // Heading comes straight from the IMU (more accurate than wheels).
+        // The IMU wraps at +/-180 deg, so add up the small changes to keep a
+        // continuous heading that can go past 180 (e.g. 360 after two full spins).
+        double yaw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
+        heading += angleWrap(yaw - lastYaw);
+        lastYaw = yaw;
 
         // Rotate robot-relative movement into field coordinates
         x += deltaForward * Math.cos(heading) - deltaLeft * Math.sin(heading);
@@ -293,7 +312,8 @@ public class AutoStarting extends LinearOpMode {
 
             double errorX = targetX - x;
             double errorY = targetY - y;
-            double headingError = angleWrap(targetHeading - heading);
+            // No wrapping here on purpose: the sign tells the robot which way to spin.
+            double headingError = targetHeading - heading;
             double distance = Math.hypot(errorX, errorY);
 
             if (distance < POSITION_TOLERANCE_IN && Math.abs(headingError) < HEADING_TOLERANCE_RAD) {
@@ -313,6 +333,7 @@ public class AutoStarting extends LinearOpMode {
 
             setChassisPower(drive, strafe, turn);
 
+            telemetry.addData("Step", stepName);
             telemetry.addData("Pose", "x=%.1f y=%.1f heading=%.0f deg", x, y, Math.toDegrees(heading));
             telemetry.addData("Target", "x=%.1f y=%.1f heading=%.0f deg",
                     targetX, targetY, Math.toDegrees(targetHeading));
@@ -345,13 +366,6 @@ public class AutoStarting extends LinearOpMode {
 
     private void stopChassis() {
         setChassisPower(0, 0, 0);
-    }
-
-    private void stopMechanisms() {
-        pollenShooter.setVelocity(0);
-        nectarShooter.setVelocity(0);
-        intake.setVelocity(0);
-        transfer.setVelocity(0);
     }
 
     // =============================================================================

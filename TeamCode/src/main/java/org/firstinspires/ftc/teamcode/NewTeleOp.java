@@ -16,7 +16,7 @@ public class NewTeleOp extends LinearOpMode {
     // Example: a 6000 RPM motor maxes out near 2800 ticks/sec.
 
     private static final double POLLEN_TARGET_VELOCITY = 1800;
-    private static final double NECTAR_TARGET_VELOCITY = 2200;
+    private static final double NECTAR_TARGET_VELOCITY = 2100;
     private static final double VELOCITY_TOLERANCE = 50;   // "at speed" window
 
     private static final double INTAKE_SPEED = 2000;
