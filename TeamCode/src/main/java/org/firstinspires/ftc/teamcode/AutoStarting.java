@@ -1,17 +1,23 @@
 package org.firstinspires.ftc.teamcode;
 
-import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 
 /**
  * RED side auto: shoot, get garden, shoot again (to tip the hive), park.
+ * Odometry: goBILDA Pinpoint (replaces drive-encoder odometry + hub IMU).
+ *
+ * Uses the Pinpoint driver built into the FTC SDK (com.qualcomm.hardware.gobilda),
+ * so there is no driver file to copy into teamcode.
  *
  * Start: back against the wall, facing out into the field.
  *
@@ -27,7 +33,6 @@ public class AutoStarting extends LinearOpMode {
     // =============================================================================
     // Tuning constants (velocities are in encoder ticks per second)
     // =============================================================================
-    // Same values as NewTeleOp
     private static final double POLLEN_TARGET_VELOCITY = 1800;
     private static final double NECTAR_TARGET_VELOCITY = 2200;
 
@@ -35,18 +40,19 @@ public class AutoStarting extends LinearOpMode {
     private static final double TRANSFER_SPEED = 2795.52;
 
     // Timing (seconds)
-    private static final double TURRET_SPINUP_SEC = 3.0;   // turrets on, wait before feeding
-    private static final double FIRST_SHOT_SEC = 2.0;      // transfer + intake feeding the first shots
-    private static final double SECOND_SHOT_SEC = 3.0;     // transfer feeding the second shots
+    private static final double TURRET_SPINUP_SEC = 3.0;
+    private static final double FIRST_SHOT_SEC = 2.0;
+    private static final double SECOND_SHOT_SEC = 3.0;
 
-    // Odometry (drive encoders). Change these to match your chassis motors/wheels.
-    private static final double TICKS_PER_REV = 537.7;     // goBILDA 312 RPM; edit for your motors
-    private static final double GEAR_RATIO = 1.0;          // external gearing, if any
-    private static final double WHEEL_DIAMETER_IN = 3.78;  // 96mm mecanum wheels
-    private static final double STRAFE_CORRECTION = 1.1;   // strafing slips, tune this
-
-    private static final double TICKS_PER_INCH =
-            (TICKS_PER_REV * GEAR_RATIO) / (Math.PI * WHEEL_DIAMETER_IN);
+    // ---------------- Pinpoint setup (MEASURE AND EDIT THESE) ----------------
+    // Name of the Pinpoint in the Robot Configuration
+    private static final String PINPOINT_NAME = "pinpoint";
+    // X pod (forward-facing pod, measures forward/back travel):
+    //   offset SIDEWAYS from the robot's center of rotation. Left of center = positive.
+    private static final double X_POD_OFFSET_MM = 0;
+    // Y pod (sideways-facing pod, measures strafe travel):
+    //   offset FORWARD from the robot's center of rotation. Forward of center = positive.
+    private static final double Y_POD_OFFSET_MM = -127;
 
     // Drive-to-point controller
     private static final double POSITION_KP = 0.06;        // power per inch of error
@@ -55,7 +61,7 @@ public class AutoStarting extends LinearOpMode {
     private static final double INTAKE_DRIVE_POWER = 0.4;  // slower, so the intake can grab the pollen
     private static final double POSITION_TOLERANCE_IN = 1.0;
     private static final double HEADING_TOLERANCE_RAD = Math.toRadians(2);
-    private static final double DRIVE_TIMEOUT_SEC = 6.0;   // safety: give up on a move after this long
+    private static final double DRIVE_TIMEOUT_SEC = 6.0;
 
     // Chassis (same names as TeleOp)
     private DcMotor leftFront, rightFront, leftRear, rightRear;
@@ -63,22 +69,16 @@ public class AutoStarting extends LinearOpMode {
     // Mechanisms (same names as TeleOp)
     private DcMotorEx pollenShooter, nectarShooter, intake, transfer;
 
-    private IMU imu;
+    private GoBildaPinpointDriver odo;
 
-    // Robot pose measured by odometry.
+    // Robot pose from the Pinpoint.
     // x = forward (in), y = left (in), heading = counterclockwise (radians).
-    // Heading is CONTINUOUS (it keeps counting past 180 deg instead of wrapping),
+    // Heading is CONTINUOUS (keeps counting past 180 deg instead of wrapping),
     // so "turn 180 counterclockwise" always goes counterclockwise.
     private double x = 0;
     private double y = 0;
     private double heading = 0;
-    private double lastYaw = 0;
-
-    // Previous encoder readings, used to find how far each wheel moved
-    private int lastLeftFront = 0;
-    private int lastRightFront = 0;
-    private int lastLeftRear = 0;
-    private int lastRightRear = 0;
+    private double lastPinpointHeading = 0;
 
     // Where the robot is SUPPOSED to be after each move. move() adds to these,
     // so small errors in one move don't pile up into the next one.
@@ -107,10 +107,9 @@ public class AutoStarting extends LinearOpMode {
         leftRear.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         rightRear.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
-        // Reset encoders once, then read them without using the motor's own PID.
+        // Drive encoders are no longer used for position (the Pinpoint does that).
         DcMotor[] chassisMotors = {leftFront, rightFront, leftRear, rightRear};
         for (DcMotor m : chassisMotors) {
-            m.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
             m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         }
 
@@ -142,13 +141,31 @@ public class AutoStarting extends LinearOpMode {
             m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         }
 
-        // ---------------- IMU ----------------
-        imu = hardwareMap.get(IMU.class, "imu");
-        imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
-                RevHubOrientationOnRobot.LogoFacingDirection.UP,     // match your hub mounting
-                RevHubOrientationOnRobot.UsbFacingDirection.FORWARD)));
-        imu.resetYaw();
-        lastYaw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
+        // ---------------- goBILDA Pinpoint ----------------
+        odo = hardwareMap.get(GoBildaPinpointDriver.class, PINPOINT_NAME);
+
+        // Pod offsets from the robot's center of rotation
+        odo.setOffsets(X_POD_OFFSET_MM, Y_POD_OFFSET_MM, DistanceUnit.MM);
+
+        // Match the pods you bought: goBILDA_4_BAR_POD or goBILDA_SWINGARM_POD
+        odo.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
+
+        // Both should INCREASE when the robot moves forward (X pod) / left (Y pod).
+        // If x or y counts the wrong way in telemetry, flip FORWARD <-> REVERSED here.
+        odo.setEncoderDirections(
+                GoBildaPinpointDriver.EncoderDirection.FORWARD,   // X (forward) pod
+                GoBildaPinpointDriver.EncoderDirection.FORWARD);  // Y (strafe) pod
+
+        // Zero the position and calibrate the Pinpoint's IMU.
+        // KEEP THE ROBOT STILL during this (takes about a quarter second).
+        odo.resetPosAndIMU();
+
+        telemetry.addLine("Pinpoint calibrating - keep the robot still");
+        telemetry.update();
+        sleep(300);
+
+        odo.update();
+        lastPinpointHeading = odo.getPosition().getHeading(AngleUnit.RADIANS);
 
         telemetry.addLine("Ready - back on the wall, facing the field");
         telemetry.update();
@@ -169,8 +186,11 @@ public class AutoStarting extends LinearOpMode {
         stopMechanisms();
 
         // ---- 2. Drive up 20" while spinning 180 counterclockwise ----
-        stepName = "Forward 20 + spin 180";
-        move(20, 0, 180, MAX_DRIVE_POWER);
+        stepName = "Forward 20";
+        move(18, 0, 0, MAX_DRIVE_POWER);
+
+        stepName = "Turn 180";
+        move(0,0,180, MAX_DRIVE_POWER);
 
         // ---- 3. Drive 27" to the right ----
         stepName = "Right 27";
@@ -180,11 +200,14 @@ public class AutoStarting extends LinearOpMode {
         stepName = "Garden intake";
         intakeOn();
         turretsOn();
-        move(20, 0, 0, INTAKE_DRIVE_POWER);
+        move(18, 0, 0, INTAKE_DRIVE_POWER);
 
         // ---- 5. Back 5" and left 5" (diagonal) while spinning another 180 CCW ----
-        stepName = "Diagonal + spin 180";
-        move(-5, 5, 180, MAX_DRIVE_POWER);
+        stepName = "Diagonal";
+        move(-5, 5, 0, MAX_DRIVE_POWER);
+
+        stepName = "spin 180";
+        move(0,0,180,MAX_DRIVE_POWER);
 
         // ---- 6. Right 22", then back 5" ----
         stepName = "Right 22";
@@ -218,8 +241,6 @@ public class AutoStarting extends LinearOpMode {
     // The robot drives and turns at the same time.
     // =============================================================================
     private void move(double forwardIn, double leftIn, double turnDegrees, double maxPower) {
-        // Rotate the robot-relative offset into field coordinates using the
-        // heading the robot has at the START of this move.
         double cosH = Math.cos(commandedHeading);
         double sinH = Math.sin(commandedHeading);
 
@@ -256,6 +277,7 @@ public class AutoStarting extends LinearOpMode {
     private void waitSeconds(double seconds) {
         ElapsedTime timer = new ElapsedTime();
         while (opModeIsActive() && timer.seconds() < seconds) {
+            odo.update();   // keep the Pinpoint data fresh
             telemetry.addData("Step", stepName);
             telemetry.addData("Waiting", "%.1f / %.1f s", timer.seconds(), seconds);
             telemetry.update();
@@ -263,41 +285,22 @@ public class AutoStarting extends LinearOpMode {
     }
 
     // =============================================================================
-    // Odometry: call every loop to update x, y, heading
+    // Odometry: call every loop to update x, y, heading (from the Pinpoint)
     // =============================================================================
     private void updateOdometry() {
-        int currentLeftFront = leftFront.getCurrentPosition();
-        int currentRightFront = rightFront.getCurrentPosition();
-        int currentLeftRear = leftRear.getCurrentPosition();
-        int currentRightRear = rightRear.getCurrentPosition();
+        odo.update();
 
-        // How far each wheel moved since the last loop (ticks)
-        double deltaLeftFront = currentLeftFront - lastLeftFront;
-        double deltaRightFront = currentRightFront - lastRightFront;
-        double deltaLeftRear = currentLeftRear - lastLeftRear;
-        double deltaRightRear = currentRightRear - lastRightRear;
+        // Pinpoint X = forward, Y = left, heading = counterclockwise: same
+        // convention as the rest of this file, so no conversion is needed.
+        Pose2D pose = odo.getPosition();
+        x = pose.getX(DistanceUnit.INCH);
+        y = pose.getY(DistanceUnit.INCH);
 
-        lastLeftFront = currentLeftFront;
-        lastRightFront = currentRightFront;
-        lastLeftRear = currentLeftRear;
-        lastRightRear = currentRightRear;
-
-        // Robot-relative movement in inches
-        double deltaForward = (deltaLeftFront + deltaRightFront + deltaLeftRear + deltaRightRear)
-                / 4.0 / TICKS_PER_INCH;
-        double deltaLeft = (-deltaLeftFront + deltaRightFront + deltaLeftRear - deltaRightRear)
-                / 4.0 / TICKS_PER_INCH * STRAFE_CORRECTION;
-
-        // Heading comes straight from the IMU (more accurate than wheels).
-        // The IMU wraps at +/-180 deg, so add up the small changes to keep a
-        // continuous heading that can go past 180 (e.g. 360 after two full spins).
-        double yaw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
-        heading += angleWrap(yaw - lastYaw);
-        lastYaw = yaw;
-
-        // Rotate robot-relative movement into field coordinates
-        x += deltaForward * Math.cos(heading) - deltaLeft * Math.sin(heading);
-        y += deltaForward * Math.sin(heading) + deltaLeft * Math.cos(heading);
+        // The Pinpoint heading wraps at +/-180 deg. Add up the small changes to keep
+        // a continuous heading that can go past 180 (e.g. 360 after two full spins).
+        double pinpointHeading = pose.getHeading(AngleUnit.RADIANS);
+        heading += angleWrap(pinpointHeading - lastPinpointHeading);
+        lastPinpointHeading = pinpointHeading;
     }
 
     // =============================================================================
@@ -351,8 +354,6 @@ public class AutoStarting extends LinearOpMode {
         double lr = drive - strafe + turn;
         double rr = drive + strafe - turn;
 
-        // Scale all wheels together if any would exceed 1.0 so the
-        // driving direction is preserved.
         double max = Math.max(1.0,
                 Math.max(Math.abs(lf),
                         Math.max(Math.abs(rf),
