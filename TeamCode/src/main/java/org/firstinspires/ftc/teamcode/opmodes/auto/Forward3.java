@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode;
+package org.firstinspires.ftc.teamcode.opmodes.auto;
 
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
@@ -17,7 +17,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 @Autonomous(name = "Forward 3 Test", group = "Test")
 public class Forward3 extends LinearOpMode {
 
-    private static final double DISTANCE_IN = 3.0;
+    private static final double DISTANCE_IN = 14.0;
 
     // Same Pinpoint setup as AutoStarting
     private static final String PINPOINT_NAME = "pinpoint";
