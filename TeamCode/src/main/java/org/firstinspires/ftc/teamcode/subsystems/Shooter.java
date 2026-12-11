@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.subsystems;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import org.firstinspires.ftc.robotcore.external.Telemetry;
 
 import org.firstinspires.ftc.teamcode.utils.Constants;
 
@@ -36,6 +37,7 @@ public class Shooter {
         nectar.setVelocity(on ? Constants.NECTAR_TARGET_VELOCITY : 0);
     }
 
+    // Functions
     public void stop() {
         setEnabled(false);
     }
@@ -60,5 +62,18 @@ public class Shooter {
     public boolean nectarAtSpeed() {
         return enabled && Math.abs(Constants.NECTAR_TARGET_VELOCITY - getNectarVelocity())
                 < Constants.VELOCITY_TOLERANCE;
+    }
+
+    // Telemetry
+
+    public void addTelemetry(Telemetry telemetry) {
+        telemetry.addData("Canons", isEnabled() ? "ON" : "OFF");
+        telemetry.addData("Pollen Target (tps)", Constants.POLLEN_TARGET_VELOCITY);
+        telemetry.addData("Pollen Current (tps)", "%.0f", getPollenVelocity());
+        telemetry.addData("Pollen At Speed", pollenAtSpeed());
+        telemetry.addData("Nectar Target (tps)", Constants.NECTAR_TARGET_VELOCITY);
+        telemetry.addData("Nectar Current (tps)", "%.0f", getNectarVelocity());
+        telemetry.addData("Nectar At Speed", nectarAtSpeed());
+
     }
 }

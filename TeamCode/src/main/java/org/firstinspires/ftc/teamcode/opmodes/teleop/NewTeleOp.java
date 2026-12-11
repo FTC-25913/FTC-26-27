@@ -50,13 +50,7 @@ public class NewTeleOp extends LinearOpMode {
             }
 
             // Telemetry
-            telemetry.addData("Canons", shooter.isEnabled() ? "ON" : "OFF");
-            telemetry.addData("Pollen Target (tps)", Constants.POLLEN_TARGET_VELOCITY);
-            telemetry.addData("Pollen Current (tps)", "%.0f", shooter.getPollenVelocity());
-            telemetry.addData("Pollen At Speed", shooter.pollenAtSpeed());
-            telemetry.addData("Nectar Target (tps)", Constants.NECTAR_TARGET_VELOCITY);
-            telemetry.addData("Nectar Current (tps)", "%.0f", shooter.getNectarVelocity());
-            telemetry.addData("Nectar At Speed", shooter.nectarAtSpeed());
+            shooter.addTelemetry(telemetry);
             telemetry.addData("Intake", intake.isEnabled() ? "ON" : "OFF");
             telemetry.addData("Transfer", transfer.isEnabled() ? "ON" : "OFF");
             telemetry.update();
