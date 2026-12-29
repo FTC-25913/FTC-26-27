@@ -37,17 +37,19 @@ public class NewTeleOp extends LinearOpMode {
             double forward = -gamepad1.left_stick_y;
             double strafe = gamepad1.left_stick_x;
             double turn = gamepad1.right_stick_x;
+
+            // Auto aim: overrides the turn stick while held
+            if (gamepad1.right_bumper) {
+                turn = vision.getAimTurn();
+            }
+
             drivetrain.drive(forward,strafe,turn);
 
             // Mechanisms
             shooter.setEnabled(canonToggle.update(gamepad2.y));
+            shooter.update();  // runs the shooter PIDF, must be called every loop
             intake.setEnabled(intakeToggle.update(gamepad1.a));
             transfer.setEnabled(transferToggle.update(gamepad2.x));
-
-            //Auto aim
-            if (gamepad1.right_bumper){
-                turn = vision.getAimTurn();
-            }
 
             // Telemetry
             shooter.addTelemetry(telemetry);
